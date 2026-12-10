@@ -1,0 +1,65 @@
+name: Build my Arch kernel (PDS, generic x86-64)
+
+# Builds linux-tkg with the settings in customization.cfg inside an Arch
+# container and publishes the pacman packages as a GitHub Release.
+on:
+  push:
+    branches: [tkg-build]
+    paths: [customization.cfg, .github/workflows/my-arch-build.yml]
+  workflow_dispatch:
+
+env:
+  PKGDEST: /tmp/linux-tkg-pkgs
+  _kernel_work_folder: /tmp
+  _kernel_source_folder: /tmp
+  _nofallback: "true"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 360
+    steps:
+      - name: Install git
+        run: pacman -Syu --noconfirm git
+
+      - uses: actions/checkout@v4
+
+      # makepkg refuses to run as root, so build as an unprivileged user
+      - name: Prepare for makepkg
+        run: |
+          pacman -S --noconfirm --needed base-devel sudo
+          useradd -m user -G wheel && echo "user ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
+          chown -R user "$GITHUB_WORKSPACE" /tmp
+
+      - name: Compile kernel
+        run: su --preserve-environment user -c "yes '' | makepkg --noconfirm -s"
+
+      - name: Collect kernel config
+        run: cp kernelconfig.new "$PKGDEST/kernelconfig.txt" || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-kernel-packages
+          path: |
+            ${{ env.PKGDEST }}/*.pkg.tar.zst
+            ${{ env.PKGDEST }}/kernelconfig.txt
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: arch-kernel-packages
+          path: pkgs
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver=$(ls pkgs/*.pkg.tar.zst | grep -v headers | head -1 | xargs basename | sed -E 's/-x86_64\.pkg\.tar\.zst$//')
+          gh release create "$ver" pkgs/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "$ver" \
+            --notes "linux-tkg, PDS, GCC -O3, generic x86-64, 1000 Hz, performance governor, BBR. Install with: sudo pacman -U linux*-tkg-*.pkg.tar.zst"
