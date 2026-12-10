@@ -2,6 +2,7 @@ name: Build my Arch kernel (PDS, generic x86-64)
 
 # Builds linux-tkg with the settings in customization.cfg inside an Arch
 # container and publishes the pacman packages as a GitHub Release.
+# Re-run any time from the Actions tab ("Run workflow") or by editing customization.cfg.
 on:
   push:
     branches: [tkg-build]
